@@ -49,7 +49,7 @@ DEFAULT_ROW_MM = 0.4  # lowest allowed: --row-mm
 DEFAULT_MIN_AREA = 1.0
 DEFAULT_MAX_KB = int(s2s.MAX_KB_DEFAULT)
 MAX_COLORS_CHOICES = [str(i) for i in range(0, 15)]
-PYTHON_CMD = ".venv/bin/python"
+PYTHON_CMD = r".venv\Scripts\python" if sys.platform == "win32" else ".venv/bin/python"
 
 
 # ---------------------------------------------------------------------------

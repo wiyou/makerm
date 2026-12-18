@@ -19,6 +19,48 @@ python3 -m venv .venv
 
 On Windows use `.venv\Scripts\pip` and `.venv\Scripts\python`.
 
+## Windows 11 quick install
+
+No programming knowledge needed. You need about 5 minutes and an internet connection.
+
+1. **Install Python.** Download the Windows installer from
+   <https://www.python.org/downloads/> (Python 3.10 or newer). In the installer, **tick
+   "Add python.exe to PATH"**, then choose *Install Now*. The default install includes Tk,
+   which the app window needs.
+2. **Get the project folder** (clone it, or download the ZIP from GitHub and unzip it).
+3. **Double-click `setup_windows.bat`.** It creates a `.venv` folder and installs everything
+   in `requirements.txt` (including drag and drop support). Wait for "Setup complete".
+4. **Double-click `run_gui.bat`** to open the app. Drag an `.svg` onto the drop zone.
+
+If Windows SmartScreen warns about the `.bat` files, choose *More info* > *Run anyway*
+(they only create the virtual environment and start the app; open them in Notepad to check).
+
+The same steps by hand, in PowerShell from the project folder:
+
+```powershell
+py -3 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python stitch_gui.py
+```
+
+The command-line tools work the same way on Windows, with `.venv\Scripts\python` in place of
+`.venv/bin/python`:
+
+```powershell
+.venv\Scripts\python svg_check.py samples\test.svg
+.venv\Scripts\python svg2stitch.py samples\test.svg --fill
+```
+
+Troubleshooting:
+
+- *"Python was not found"*: reinstall Python and tick **Add python.exe to PATH**, or use `py -3`.
+- *"No module named tkinter"*: re-run the Python installer, choose *Modify*, and tick
+  *tcl/tk and IDLE*.
+- *Drop zone says "Click to choose"*: `tkinterdnd2` is missing; re-run `setup_windows.bat`.
+  Clicking the zone to browse still works.
+- Stitch files and previews are written to the `output` folder next to the app.
+- To copy a stitch file to the machine, see "Using the result" below.
+
 ## Desktop app: `stitch_gui.py`
 
 A single window that runs both scripts for you.
