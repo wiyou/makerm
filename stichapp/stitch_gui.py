@@ -153,7 +153,8 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("SVG to Stitch")
-        root.minsize(820, 700)
+        root.minsize(420, 260)
+        root.geometry("840x760")
         self.path = None
         self.q = queue.Queue()
         self.busy = False
@@ -187,7 +188,38 @@ class App:
 
     # ---- layout ------------------------------------------------------------
     def _build_ui(self):
-        r = self.root
+        root = self.root
+        # Everything lives in a scrollable frame so small or resized windows can still
+        # reach the Render Stitch button.
+        bg = ttk.Style().lookup("TFrame", "background") or root.cget("bg")
+        canvas = tk.Canvas(root, highlightthickness=0, bg=bg)
+        vsb = ttk.Scrollbar(root, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        r = ttk.Frame(canvas)
+        win = canvas.create_window((0, 0), window=r, anchor="nw")
+        r.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
+        self.canvas = canvas
+
+        def wheel(e):
+            if e.widget.winfo_toplevel() is not root:
+                return
+            if r.winfo_reqheight() <= canvas.winfo_height():
+                return
+            if e.num == 4:
+                step = -2
+            elif e.num == 5:
+                step = 2
+            elif sys.platform == "darwin":
+                step = -e.delta
+            else:
+                step = -int(e.delta / 120) * 2
+            canvas.yview_scroll(step, "units")
+
+        for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            root.bind_all(ev, wheel)
         pad = {"padx": 10, "pady": 4}
         top = ttk.Frame(r)
         top.pack(fill="x", **pad)
