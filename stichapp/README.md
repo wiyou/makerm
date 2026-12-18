@@ -1,7 +1,7 @@
 # svg2stitch
 
 Command-line tool that converts an SVG into an embroidery stitch file
-(`.dst` or `.xxx`) and a PNG preview. It is a script version of
+(`.dst`, `.xxx` and several other formats) and a PNG preview. It is a script version of
 [Embroidery-Digitizer](https://github.com/sanjithudupa/Embroidery-Digitizer)
 (backend only), aimed at the Singer Quantum XL-6000.
 
@@ -18,6 +18,166 @@ python3 -m venv .venv
 ```
 
 On Windows use `.venv\Scripts\pip` and `.venv\Scripts\python`.
+
+## Desktop app: `stitch_gui.py`
+
+A single window that runs both scripts for you.
+
+1. **Drop one `.svg`** on the drop zone (or click it to browse). The file name is shown, the
+   file is checked with `svg_check`, and a before/after picture appears below it. (Tk cannot
+   draw SVG itself, so the picture is a PNG rendered by the checker.)
+2. **Review the form.** It is pre-filled with the recommended settings. The full command line
+   for your choices is shown live under the form. **Render Stitch** writes the stitch file and
+   preview into `output/` and pops up the stitch preview. Change any field afterwards and the
+   preview is cleared until you render again.
+
+Form fields map to options like so: Format `--format`, Stitch Width `--fill-stitch-mm`,
+Fill `--fill`, Width `--width-mm`, No Outline `--no-outline` (only enabled with Fill),
+Stitch Length of outlines `--stitch-mm` (min 2.0), Fill row space `--row-mm` (min 0.4),
+Maximum Colors `--colors` (0 keeps every colour), Drop White `--drop-white`,
+Minimum Area `--min-area-mm2`, Keep Background `--keep-background`, Max SVG Size `--max-kb`.
+Options left at their defaults are left out of the command.
+
+```bash
+.venv/bin/pip install -r requirements.txt   # adds tkinterdnd2 for drag and drop
+.venv/bin/python stitch_gui.py
+```
+
+Tk must be available in your Python. On Homebrew Python: `brew install python-tk@3.14`
+(match your Python version). Without `tkinterdnd2` the drop zone becomes click-to-browse.
+
+## Pre-flight check: `svg_check.py`
+
+### Why it exists
+
+Whether an SVG stitches well depends on more than the SVG looking good on screen.
+Auto-traced images can contain over a thousand tiny shapes and hundreds of
+slightly different colors. A white background rectangle gets stitched as a box.
+Fine lines turn to mush at stitching size, and the design may not fit your hoop.
+Running `svg2stitch.py` blind on such a file gives you a pile of stitches and
+trial and error.
+
+`svg_check.py` is a dry run. It looks at the SVG, tells you what
+`svg2stitch.py` will do with it, warns about problems, and suggests settings
+(including a command you can copy). It never writes a stitch file unless you ask
+it to with `--run`.
+
+### What it does
+
+1. **Reads the SVG** the same way `svg2stitch.py` does: same shape support,
+   transforms and colors.
+2. **Decides what to do** with the background, near-white shapes, specks, colors
+   and fill, using simple rules (listed under Options). Anything you pass on the
+   command line replaces the rule's choice.
+3. **Dry-runs the real stitch builder** with those settings, so the stitch, jump,
+   trim and color-change counts are what a real run will produce.
+4. **Reports** what will happen, warnings, suggested fixes, and a recommended command.
+5. **Optionally** writes a cleaned SVG, a before/after picture, or runs the stitching.
+
+### Quick example
+
+```bash
+.venv/bin/python svg_check.py samples/auspice_nice.svg --hoop-mm 100x100 \
+    --write-clean clean.svg --preview check.png
+```
+
+Shortened output:
+
+```
+File       : samples/auspice_nice.svg
+Size       : 412 KB   Shapes: 1206
+Design     : 71 x 95 mm at --width-mm 71.1
+WHAT svg2stitch WILL DO WITH THIS FILE
+  - Drop full-page background : yes
+  - Drop near-white shapes    : yes  (327 found)
+  - Drop specks < 2 mm²       : kept 107 shapes
+  - Thread colours            : 1  (suggested 1; 3 distinct colour groups)
+  - Fill shapes               : yes
+  => about 8,347 stitches, 355 jumps, 355 trims, 0 colour change(s), 71 x 95 mm
+THINGS TO LOOK AT
+  ! 99 of 107 filled shapes (25% of the stitched area) are thinner than 0.8 mm ...
+  ! File is 412 KB; svg2stitch's default limit is 256 KB.
+RECOMMENDED COMMAND
+  .venv/bin/python svg2stitch.py samples/auspice_nice.svg --fill --width-mm 71.1 --colors 1 --min-area-mm2 2 --drop-white --max-kb 450
+```
+
+### Reading the report
+
+| Term | Meaning |
+|---|---|
+| **Stitch** | One needle penetration. More stitches means a longer sew time and a stiffer result. |
+| **Jump** | The needle moves to a new spot without stitching, dragging the thread. Each jump may leave a thread to snip. |
+| **Trim** | A command to cut the thread, written before a jump. The machine's support for trims varies, so check yours. |
+| **Colour change** | A stop where you swap the thread by hand. The XL-6000 has one needle. |
+| **Speck** | A filled shape smaller than `--min-area-mm2`. Too small to stitch cleanly. |
+| **Background** | The first shape in the file, if it covers about the whole artwork (at least 95% of its width and height). |
+| **Near-white** | A shape whose color is very light (brightness 225 or more out of 255). Treated as fabric, not thread. |
+| **Thin detail** | A filled shape narrower than about 0.8 mm at stitching size, estimated as 2 x area / perimeter. |
+
+### Options
+
+```
+svg_check.py IMAGE [options]
+```
+
+**Input and size**
+
+| Option | Default | What it does |
+|---|---|---|
+| `IMAGE` | (required) | The `.svg` to check. Bitmaps (PNG/JPG) are rejected, as in `svg2stitch.py`. There is no size limit here: a big file is reported with a warning instead of an error. |
+| `--hoop-mm WxH` | none | Your embroidery area in mm, for example `100x100`. The auto width is then chosen to fit inside with a 5% margin. If you give an explicit `--width-mm` that doesn't fit, it warns and suggests a width that does. Without a hoop, the auto width is 80 mm and nothing is checked against a hoop. Look up your machine's real embroidery area before relying on this. |
+| `--width-mm N` | auto | Stitched width in mm. Height follows the artwork's proportions. |
+| `--max-kb N` | `256` | The size limit `svg2stitch.py` will use. If the file is larger, the checker doesn't fail. It warns and recommends a bigger `--max-kb`, rounded up to the next 50 KB. |
+
+**Settings you can override.** Each of these is chosen automatically unless you
+pass it. The report is recomputed with your value, so you can try "what if"
+settings before stitching.
+
+| Option | Auto rule | What it does |
+|---|---|---|
+| `--fill` / `--no-fill` | Fill if any remaining shape has a fill color. | Fill shapes with rows of stitches, or outlines only. |
+| `--colors N` | Merges colors closer than a set distance, counts the groups covering at least 3% of the stitched area, and caps it at 6 (minimum 1). | Maximum number of thread colors. Smaller shades merge into the nearest main color. `0` keeps every color and warns above 8. |
+| `--min-area-mm2 N` | The smallest of 1, 2, 3, 5, 8 or 12 that leaves 150 shapes or fewer. If none does, 5. With no fill, 0. | Drops filled shapes smaller than N mm². Fewer shapes means fewer trims and a cleaner result. The report's threshold table shows how many shapes each value keeps. |
+| `--drop-white` / `--no-drop-white` | On if near-white shapes make up at least 2% of the filled area. | Leave near-white shapes out so the fabric shows through. Use white fabric, or pass `--no-drop-white` to stitch them. |
+| `--keep-background` | off | Keep a page-sized background shape instead of dropping it. Use it if that shape is part of the design, for example a colored patch. |
+
+In the threshold table, "area of dropped shapes" can look large for traced art.
+Small shapes there usually sit on top of bigger ones, so that area is mostly
+still covered when the big shape is stitched.
+
+**Outputs and actions**
+
+| Option | What it does |
+|---|---|
+| `--write-clean OUT.svg` | Writes a simplified SVG with the background, specks, near-white shapes and extra colors already applied, in stitching order (light to dark). Open it in Inkscape to adjust by hand. It is stored as straight line segments in 0.1 mm units, and holes are kept. The checker also prints a second command for stitching from it, which turns the filters off since they were already applied. |
+| `--preview OUT.png` | Writes a side-by-side picture. Left: the original, all shapes. Right: what will be stitched after the filters, in thread colors. Use it to see what got dropped. |
+| `--run` | After the report, runs `svg2stitch.py` with the recommended settings and writes the stitch files and preview as usual. |
+| `--no-dry-run` | Skips the stitch-count estimate. Faster on very large files, but the report then has no stitch, jump or trim counts. |
+
+### Warnings you may see
+
+| Warning | What to do |
+|---|---|
+| File is N KB; default limit is 256 KB | Pass the suggested `--max-kb` to `svg2stitch.py`, or simplify the SVG. |
+| First shape covers the whole artwork and isn't near-white | It is treated as a background and dropped. If it is part of your design, add `--keep-background`. |
+| Near-white shapes will be stitched in white thread | You passed `--no-drop-white`. Remove it if you meant them to be bare fabric. |
+| N thread colors means N-1 manual changes | Lower `--colors`. |
+| Filled shapes thinner than 0.8 mm | Make the design larger with `--width-mm`, or remove the fine detail. Appears when thin shapes are more than 15% of the stitched area. |
+| Design is bigger than the hoop | Use the suggested `--width-mm`. |
+| Over 20,000 stitches, or over 6 thread colors | Consider a smaller `--width-mm`, fewer `--colors`, or a higher `--min-area-mm2`. |
+| `<gradient>`, `<clipPath>`, `<mask>`, `<text>`, `<image>`, `<filter>`, `<use>`, `<pattern>` found | Not supported. Gradients become flat colors, clips, masks and filters are ignored, and text, images and `<use>` clones are skipped. Convert text to paths, ungroup clones, and flatten the effects in your editor. |
+
+### Notes
+
+- The recommendations are rules of thumb, not guarantees. Always look at the
+  preview. I have not tested any stitch output on a real machine.
+- **Traced images:** shapes are often stacked, with near-white shapes on top of
+  colored ones acting as holes. When `--drop-white` is on, `svg2stitch.py` cuts
+  those shapes out of the colored shape beneath so the holes stay open. This only
+  works when the white shape sits fully inside one colored shape. A white shape
+  that overlaps an edge is just dropped.
+- For the cleanest results, re-trace the image with fewer colors (3 to 4), a higher
+  speckle filter, and cutout mode if your tracer has it.
 
 ## Quick start
 

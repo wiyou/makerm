@@ -225,6 +225,19 @@ def poly_area(p):
     return 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
 
 
+def _inside_evenodd(polys, pts):
+    """Even-odd point-in-polygon: True for each point inside the closed polylines."""
+    inside = np.zeros(len(pts), bool)
+    px, py = pts[:, 0][:, None], pts[:, 1][:, None]
+    for p in polys:
+        x0, y0, x1, y1 = p[:-1, 0], p[:-1, 1], p[1:, 0], p[1:, 1]
+        cond = ((y0 <= py) & (y1 > py)) | ((y1 <= py) & (y0 > py))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            xi = x0 + (py - y0) * (x1 - x0) / (y1 - y0)
+        inside ^= ((cond & (px < xi)).sum(axis=1) % 2) == 1
+    return inside
+
+
 def scanline_rows(polys, spacing):
     """Even-odd scanline fill. Returns list of (y, x0, x1) row segments."""
     edges = []
@@ -310,7 +323,9 @@ def luminance(c):
 # --------------------------------------------------------------------------
 # Pattern building
 # --------------------------------------------------------------------------
-def build_pattern(shapes, o):
+def prepare_items(shapes, o):
+    """Everything before stitching: drop background/specks/white, scale to mm,
+    reduce colours. Returns (items, palette, thread_order, notes, scale)."""
     # Scale/centre from the analytic bounding boxes of the kept shapes.
     def shape_bbox(s):
         b = [sp.bbox() for sp in s["subpaths"]]  # (xmin, xmax, ymin, ymax)
@@ -339,20 +354,51 @@ def build_pattern(shapes, o):
     step = 0.3 * UNITS_PER_MM / scale  # ~0.3 mm sampling for smooth curves
 
     # Sample every shape into mm-scaled polylines (centred on the origin).
-    items = []
-    dropped = white = 0
+    recs = []
     for s in shapes:
         polys = [(sample_subpath(sp, step) - centre) * scale for sp in s["subpaths"]]
         area_mm2 = sum(poly_area(p) for p in polys) / (UNITS_PER_MM ** 2)
-        filled = bool(s["fill"]) and o.fill
-        if filled and area_mm2 < o.min_area_mm2:
-            dropped += 1
-            continue
         color = s["fill"] or s["stroke"]
-        if o.drop_white and luminance(color) >= 225:
+        recs.append({"polys": polys, "area": area_mm2, "color": color,
+                     "filled": bool(s["fill"]) and o.fill,
+                     "white": bool(o.drop_white and luminance(color) >= 225)})
+
+    # Traced art stacks shapes: a near-white shape sitting on a coloured one is really a
+    # hole in it. Before discarding white shapes, cut them out of the shape beneath.
+    holes = 0
+    if o.drop_white:
+        for j, rj in enumerate(recs):
+            if not rj["white"] or (o.fill and rj["area"] < o.min_area_mm2):
+                continue
+            pts = np.vstack(rj["polys"])
+            pts = pts[:: max(1, len(pts) // 12)]
+            lo, hi = pts.min(axis=0), pts.max(axis=0)
+            for i in range(j - 1, -1, -1):
+                ri = recs[i]
+                if ri["white"] or not ri["filled"]:
+                    continue
+                allp = np.vstack(ri["polys"])
+                if (allp.min(axis=0) > lo).any() or (allp.max(axis=0) < hi).any():
+                    continue
+                if _inside_evenodd(ri["polys"], pts).all():
+                    ri["polys"] = ri["polys"] + rj["polys"]
+                    ri["area"] -= rj["area"]
+                    holes += 1
+                    break
+
+    items = []
+    dropped = white = 0
+    for r in recs:
+        if r["white"]:
             white += 1
             continue
-        items.append({"polys": polys, "area": max(area_mm2, 1e-6), "color": color, "filled": filled})
+        if r["filled"] and r["area"] < o.min_area_mm2:
+            dropped += 1
+            continue
+        items.append({"polys": r["polys"], "area": max(r["area"], 1e-6),
+                      "color": r["color"], "filled": r["filled"]})
+    if holes:
+        notes.append(f"cut {holes} hole(s) where near-white shapes sat on top of coloured shapes")
     if dropped:
         notes.append(f"dropped {dropped} speck(s) smaller than {o.min_area_mm2} mm² (--min-area-mm2)")
     if white:
@@ -380,6 +426,11 @@ def build_pattern(shapes, o):
     if len(order) > 10:
         notes.append(f"WARNING: {len(order)} thread colours - the XL-6000 needs a manual "
                      "colour change for each; lower --colors")
+    return items, palette, order, notes, scale
+
+
+def build_pattern(shapes, o):
+    items, palette, order, notes, _ = prepare_items(shapes, o)
 
     pattern = pyembroidery.EmbPattern()
     cur = None
@@ -503,7 +554,7 @@ def preview_and_stats(stitch_file, png_file, threads):
 
 
 # --------------------------------------------------------------------------
-def main(argv=None):
+def make_parser():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("image", help="path to the input .svg")
@@ -534,7 +585,11 @@ def main(argv=None):
     ap.add_argument("--out-dir", default="output")
     ap.add_argument("--max-kb", type=float, default=MAX_KB_DEFAULT,
                     help=f"max SVG size in KB (default {MAX_KB_DEFAULT})")
-    a = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None):
+    a = make_parser().parse_args(argv)
 
     try:
         validate_input(a.image, a.max_kb)
