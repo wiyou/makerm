@@ -85,6 +85,8 @@ Options left at their defaults are left out of the command.
 .venv/bin/python stitch_gui.py
 ```
 
+![The Stitch app window](document/PreviewScreen.png)
+
 Tk must be available in your Python. On Homebrew Python: `brew install python-tk@3.14`
 (match your Python version). Without `tkinterdnd2` the drop zone becomes click-to-browse.
 
